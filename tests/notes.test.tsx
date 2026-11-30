@@ -34,7 +34,19 @@ function engine(on: Parameters<TestBody>[1], saved?: unknown) {
   let now = 1_000
   on('clock.now', () => ({ value: now++ }))
   on('command.register', () => ({ value: { command: 'notes' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__notes-pane__tick_off_note' } }))
+  const opened: Record<string, unknown>[] = []
+  const statuses: (string | undefined)[] = []
+  on('ui.open', (_, e) => {
+    opened.push({ ...e })
+
+    return { value: { isPlaced: true } }
+  })
+  on('ui.status', (_, e) => {
+    statuses.push((e as { text?: string }).text)
+
+    return { value: undefined }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -43,11 +55,11 @@ function engine(on: Parameters<TestBody>[1], saved?: unknown) {
     return { value: undefined }
   })
 
-  return store
+  return { store, opened, statuses }
 }
 
 test('commands add, tick off, edit and delete notes', async ($, on) => {
-  const store = engine(on)
+  const { store } = engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   await $.command.run({ ...TYPED, command: 'notes', args: 'add call the printer' })
@@ -108,10 +120,11 @@ test('naming a note in a message lets Claude read it; ▶ and /notes do send one
 
   await $.prompt.submit({ ...SAID, text: 'do note number 2 now' })
   expect(sent.at(-1)?.text).toBe('do note number 2 now')
-  expect(sent.at(-1)?.context?.join('\n')).toContain('Note 2: the marketplace entry')
+  expect(sent.at(-1)?.context?.join('\n')).toMatch(/Note 2 \[id: [^\]]+\]: the marketplace entry/)
+  expect(sent.at(-1)?.context?.join('\n')).toContain('call tick_off_note')
 
   await $.prompt.submit({ ...SAID, text: 'notes 1 and 2 please' })
-  expect(sent.at(-1)?.context?.join('\n')).toContain('Note 1: use my github, not the work id')
+  expect(sent.at(-1)?.context?.join('\n')).toMatch(/Note 1 \[id: [^\]]+\]: use my github, not the work id/)
 
   await $.prompt.submit({ ...SAID, text: 'see footnote 2, and note 9' })
   expect(sent.at(-1)?.context).toBeUndefined()
@@ -127,7 +140,7 @@ test('naming a note in a message lets Claude read it; ▶ and /notes do send one
 })
 
 test('themes and colours paint the cards, from the pane and by command', async ($, on) => {
-  const store = engine(on, [])
+  const { store } = engine(on, [])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.command.run({ ...TYPED, command: 'notes', args: 'first' })
   await $.command.run({ ...TYPED, command: 'notes', args: 'second' })
@@ -159,6 +172,101 @@ test('themes and colours paint the cards, from the pane and by command', async (
   const bad = await $.command.run({ ...TYPED, command: 'notes', args: 'theme rainbow' })
   expect(bad.text).toContain('No theme "rainbow"')
   await ui.unmount()
+})
+
+test('when Claude finishes a note: ask, auto and manual', async ($, on) => {
+  const { store } = engine(on, [])
+  const questions: string[] = []
+  const answers = ['Tick it off', 'Leave it open']
+  // $.ui.ask is a call of AskUserQuestion: the person picks an answer here.
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const asked = (e as unknown as { questions: { question: string }[] }).questions
+    const question = asked[0]?.question ?? ''
+    questions.push(question)
+
+    return { result: { questions: asked, answers: { [question]: answers.shift() ?? 'Leave it open' } } }
+  })
+  const sent: { text: string; context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push({ text: e.text, context: e.context })
+
+    return { text: e.text, context: e.context }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (const text of ['one', 'two', 'three', 'four']) {
+    await $.command.run({ ...TYPED, command: 'notes', args: text })
+  }
+  const idOf = (text: string) =>
+    (store.get('notes') as { id: string; text: string }[]).find(note => note.text === text)!.id
+  const isDone = (text: string) =>
+    (store.get('notes') as { text: string; isDone: boolean }[]).find(note => note.text === text)!.isDone
+  const tick = (text: string) =>
+    $.tool.call({ tool: 'mcp__notes-pane__tick_off_note', id: idOf(text), summary: 'did it' })
+
+  // ask (the default): yes ticks it off, no leaves it open.
+  const yes = await tick('one')
+  expect(questions[0]).toContain('one')
+  expect(isDone('one')).toBe(true)
+  expect(String(yes.result)).toContain('Ticked off')
+  const no = await tick('two')
+  expect(isDone('two')).toBe(false)
+  expect(String(no.result)).toContain('left the note open')
+
+  // auto: ticked at once, nobody asked.
+  const auto = await $.command.run({ ...TYPED, command: 'notes', args: 'finish auto' })
+  expect(auto.text).toContain('auto')
+  expect(store.get('finish')).toBe('auto')
+  await tick('three')
+  expect(isDone('three')).toBe(true)
+  expect(questions).toHaveLength(2)
+
+  // manual: never ticked, and Claude is told not to try.
+  await $.command.run({ ...TYPED, command: 'notes', args: 'finish manual' })
+  const manual = await tick('four')
+  expect(isDone('four')).toBe(false)
+  expect(String(manual.result)).toContain('ticks notes off themselves')
+  await $.prompt.submit({ ...SAID, text: 'do note 1' })
+  expect(sent.at(-1)?.context?.join('\n')).toContain('do not call tick_off_note')
+
+  // A note sent with ▶ carries its id too.
+  await $.command.run({ ...TYPED, command: 'notes', args: 'finish ask' })
+  await $.prompt.submit({ ...SAID, text: 'From my notes: four' })
+  expect(sent.at(-1)?.context?.join('\n')).toContain(`[id: ${idOf('four')}]`)
+
+  const unknown = await $.tool.call({ tool: 'mcp__notes-pane__tick_off_note', id: 'nope' })
+  expect(unknown.deny).toContain('No note has the id')
+  expect((await $.command.run({ ...TYPED, command: 'notes', args: 'finish later' })).text).toContain(
+    'No mode',
+  )
+})
+
+test('in the terminal: /notes takes the keyboard, the status line counts open notes', async ($, on) => {
+  const { opened, statuses } = engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  await $.command.run({ ...TYPED, command: 'notes', args: 'add one' })
+  expect(opened.at(-1)?.focus).toBeUndefined()
+  expect(statuses.at(-1)).toBe('📌 1 open note · /notes')
+
+  await $.command.run({ ...TYPED, command: 'notes', args: '' })
+  expect(opened.at(-1)).toMatchObject({ id: 'notes', focus: true, closeOnEscape: true })
+
+  const before = statuses.length
+  await $.command.run({ ...TYPED, command: 'notes', args: 'done 1' })
+  expect(statuses.length).toBeGreaterThan(before)
+  expect(statuses.at(-1)).toBeUndefined()
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Esc back to the prompt/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the desktop app gets no terminal hints and no status line', async ($, on) => {
+  const { opened, statuses } = engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ ...TYPED, command: 'notes', args: '' })
+  expect(opened.at(-1)?.focus).toBeUndefined()
+  expect(statuses).toHaveLength(0)
 })
 
 test('notes saved in an earlier session come back', async ($, on) => {

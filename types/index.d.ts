@@ -15,6 +15,8 @@ declare module 'claude-code' {
       draft: string
       editDraft: string
       theme: string
+      /** What happens when Claude finishes a note: manual, ask or auto. */
+      finish: string
     }
   }
 }

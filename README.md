@@ -85,11 +85,41 @@ From the chat box:
 | `/notes rm 2` | delete note 2 |
 | `/notes clear` | delete every ticked note |
 | `/notes do 2` | send note 2 to Claude as your prompt |
+| `/notes finish ask` | what happens when Claude finishes a note: `manual`, `ask` or `auto` |
 
 You can also just name a note in any message, for example "do note 2 now" or
 "notes 1 and 3": Claude is given the text of those notes alongside your
 message. Numbers follow the pane's order (open notes first), so they shift when
 you tick one off.
+
+## When Claude finishes a note
+
+When you ask Claude to do a note, Claude also gets that note's id and a
+`tick_off_note` tool it may call once the work is fully done. Your setting
+decides what that call does; set it with the **When Claude finishes a note**
+picker in the pane or `/notes finish <mode>`:
+
+| Mode | What happens |
+| --- | --- |
+| `manual` | nothing is ticked; Claude just tells you it finished |
+| `ask` (default) | you're asked "Tick it off?" and choose **Tick it off** or **Leave it open** |
+| `auto` | the note is ticked off at once, with a small notice |
+
+Claude can only tick notes off; it can't add, edit or delete them.
+
+## In the terminal (Claude Code CLI)
+
+Everything works in the CLI too, with the same commands:
+
+- `/notes` opens the pane and gives it the keyboard: **Tab** or the arrows
+  move between buttons and fields, **Enter** presses, **Esc** closes it and
+  returns to the prompt. In the fullscreen layout it docks beside the chat;
+  otherwise it opens above the prompt.
+- `/notes <text>`, `/notes done 2` and the rest work straight from the prompt
+  without taking the keyboard.
+- The status line shows how many notes are still open (`📌 2 open notes · /notes`).
+- To reach the pane again later without a command, use **ctrl+x** then **tab**,
+  or click it where your terminal supports the mouse.
 
 ## Themes
 

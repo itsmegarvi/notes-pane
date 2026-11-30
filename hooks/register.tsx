@@ -17,6 +17,33 @@ const editing = atom({ plugin: 'notes-pane', key: 'editing' } as const, null)
 const draft = atom({ plugin: 'notes-pane', key: 'draft' } as const, '')
 const editDraft = atom({ plugin: 'notes-pane', key: 'editDraft' } as const, '')
 const theme = atom({ plugin: 'notes-pane', key: 'theme' } as const, 'warm')
+const finish = atom({ plugin: 'notes-pane', key: 'finish' } as const, 'ask')
+
+// ---------------------------------------------------------------- finishing
+
+// What happens when Claude says it finished a note, as the person sets it.
+const FINISH_MODES = ['manual', 'ask', 'auto'] as const
+type FinishMode = (typeof FINISH_MODES)[number]
+const FINISH_KEY = 'finish'
+const FINISH_LABELS: Record<FinishMode, string> = {
+  manual: 'I tick it off',
+  ask: 'Ask me first',
+  auto: 'Tick it off',
+}
+const FINISH_HELP: Record<FinishMode, string> = {
+  manual: 'manual: you tick notes off yourself; Claude only tells you it finished',
+  ask: 'ask: Claude asks you before it ticks a note off',
+  auto: 'auto: Claude ticks a note off as soon as it finishes it',
+}
+const isFinishMode = (word: string): word is FinishMode =>
+  (FINISH_MODES as readonly string[]).includes(word)
+
+const TOOL_NAME = 'tick_off_note'
+const TOOL = `mcp__notes-pane__${TOOL_NAME}`
+const ASK_YES = 'Tick it off'
+const ASK_NO = 'Leave it open'
+
+const short = (text: string) => (text.length > 80 ? `${text.slice(0, 77)}…` : text)
 
 // ---------------------------------------------------------------- colours
 
@@ -126,6 +153,7 @@ const HELP = [
   '  /notes do <n>            send a note to Claude as your prompt',
   `  /notes color <n> <c>     colour a note: ${COLORS.join(', ')}`,
   `  /notes theme [name]      show or change the theme: ${THEME_NAMES.join(', ')}`,
+  '  /notes finish [mode]     what happens when Claude finishes a note: manual, ask, auto',
   '',
   'In any message, "note 3" (or "note #3", "notes 2 and 3") lets Claude read those notes.',
 ].join('\n')
@@ -142,6 +170,28 @@ function referenced(text: string): number[] {
   }
 
   return [...found]
+}
+
+// What Claude reads beside a message that names notes: their text, their ids
+// for the tool, and what the person wants done when one is finished.
+function notesContext(entries: { n: number; note: Note }[], mode: FinishMode): string {
+  const lines = entries.map(
+    ({ n, note }) =>
+      `Note ${n} [id: ${note.id}]${note.isDone ? ' (already ticked off)' : ''}: ${note.text}`,
+  )
+  const howToFinish =
+    mode === 'manual'
+      ? `The person ticks notes off themselves: when you finish a note, say so plainly and do not call ${TOOL_NAME}.`
+      : `When you have fully finished what an open note asks, call ${TOOL_NAME} with its id` +
+        (mode === 'ask' ? ' (the person is asked before it is ticked off).' : ' (it is ticked off at once).') +
+        ' Do not call it when the work is partial, blocked or only discussed.'
+
+  return [
+    'The person keeps numbered sticky notes in a Notes pane. The notes this message names read:',
+    ...lines,
+    'Where they ask you to do a note, treat its text as their request.',
+    howToFinish,
+  ].join('\n')
 }
 
 // Open notes first, done notes after: the numbers the pane shows and the
@@ -177,12 +227,30 @@ function clean(value: unknown): Note[] {
 
 // ---------------------------------------------------------------- changes
 
+// Where this session draws, from session.start (a reload runs it again).
+let surface: string | null = null
+
+// In the terminal the pane opens only on /notes, so the status line keeps
+// the count of open notes in sight.
+function showStatus($: EngineInterface, list: Note[]) {
+  if (surface !== 'terminal') {
+    return
+  }
+  const open = list.filter(note => !note.isDone).length
+  try {
+    $.ui.status(open ? `📌 ${open} open note${open === 1 ? '' : 's'} · /notes` : undefined)
+  } catch {
+    // A status line is a nicety; a surface without one changes nothing.
+  }
+}
+
 // Every change goes through here: the session's state for the pane, the
 // store so the notes are there in the next session.
 async function change($: EngineInterface, fn: (list: Note[]) => Note[]) {
   let after: Note[] = []
   await update($, notes, list => (after = fn(list ?? [])))
   await $.store.set(STORE_KEY, after)
+  showStatus($, after)
 
   return after
 }
@@ -231,6 +299,20 @@ async function setTheme($: EngineInterface, name: string) {
   await $.store.set(THEME_KEY, name)
 }
 
+async function setFinish($: EngineInterface, mode: string) {
+  if (!isFinishMode(mode)) {
+    return
+  }
+  await update($, finish, () => mode)
+  await $.store.set(FINISH_KEY, mode)
+}
+
+const finishModeOf = async ($: EngineInterface): Promise<FinishMode> => {
+  const mode = await read($, finish)
+
+  return isFinishMode(mode) ? mode : 'ask'
+}
+
 async function clearDone($: EngineInterface): Promise<number> {
   const done = (await read($, notes)).filter(note => note.isDone)
   await removeNotes($, done.map(note => note.id))
@@ -261,9 +343,11 @@ async function saveEdit($: EngineInterface, id: string, raw: string) {
 
 // Sends the note as the person's own prompt. It runs once Claude is idle,
 // so nothing waits on it here.
+const SENT_PREFIX = 'From my notes: '
+
 function sendNote($: EngineInterface, note: Note) {
   void $.prompt
-    .submit({ text: `From my notes: ${note.text}`, asUser: true })
+    .submit({ text: `${SENT_PREFIX}${note.text}`, asUser: true })
     .catch(() => $.ui.toast('Could not send that note to Claude.'))
 }
 
@@ -390,6 +474,25 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return `Theme set to ${name}.`
     }
 
+    case 'finish':
+    case 'mode': {
+      const mode = rest.toLowerCase()
+      const current = await finishModeOf($)
+      if (!mode) {
+        return [
+          `When Claude finishes a note: ${current}.`,
+          ...FINISH_MODES.map(one => `  ${FINISH_HELP[one]}`),
+          'Change it with /notes finish <manual|ask|auto>.',
+        ].join('\n')
+      }
+      if (!isFinishMode(mode)) {
+        return `No mode "${mode}". Use manual, ask or auto.`
+      }
+      await setFinish($, mode)
+
+      return `When Claude finishes a note: ${FINISH_HELP[mode]}.`
+    }
+
     case 'edit': {
       const [num = '', ...words] = rest.split(/\s+/)
       const text = words.join(' ').trim()
@@ -421,10 +524,12 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    surface = e.surface
     await $.command.register({
       name: 'notes',
       description: 'Sticky notes in a side pane: add, tick off, edit, colour, send to Claude',
-      argumentHint: '[<text> | do <n> | done <n> | edit <n> <text> | color <n> <c> | theme <name> | rm <n>]',
+      argumentHint:
+        '[<text> | do <n> | done <n> | edit <n> <text> | color <n> <c> | theme <name> | finish <manual|ask|auto> | rm <n>]',
     })
 
     // The session's state is empty in a new session: fill it from the store.
@@ -448,10 +553,40 @@ export const register: Register = on => {
     if (typeof savedTheme === 'string' && THEMES[savedTheme]) {
       await update($, theme, () => savedTheme)
     }
+    const savedFinish = await $.store.get(FINISH_KEY)
+    if (typeof savedFinish === 'string' && isFinishMode(savedFinish)) {
+      await update($, finish, () => savedFinish)
+    }
+
+    // The tool Claude calls when it has finished a note. Always there; the
+    // person's finish setting decides what a call does.
+    try {
+      await $.tool.register({
+        name: TOOL_NAME,
+        description: [
+          "Tick off one of the person's sticky notes in their Notes pane once you have fully finished the work that note asks for.",
+          'Call it only after the request is complete: not when it is partial, blocked, or only discussed, and never for a note you were not asked to do.',
+          'Pass the note id shown as [id: …] beside the note in your context.',
+          "The person's setting decides what happens: it may be ticked off at once, after asking them, or not at all, and the result says which.",
+        ].join(' '),
+        inputSchema: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'The note id, from [id: …] in the notes context.' },
+            summary: { type: 'string', description: 'One short line on what you did.' },
+          },
+          required: ['id'],
+        },
+      })
+    } catch {
+      $.ui.log('notes-pane: could not register the tick_off_note tool', { to: 'debug' })
+    }
 
     // Open the pane by itself only on a surface that docks it beside the
     // chat, and only when there is something still to do.
-    const hasOpen = (await read($, notes)).some(note => !note.isDone)
+    const loaded = await read($, notes)
+    showStatus($, loaded)
+    const hasOpen = loaded.some(note => !note.isDone)
     if (hasOpen && (e.surface === 'desktop' || e.surface === 'vscode')) {
       void $.ui.open({ id: PANE, title: TITLE })
     }
@@ -460,8 +595,25 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'notes' }, async ($, e) => {
-    const text = await runCommand($, e.args.trim())
-    await $.ui.open({ id: PANE, title: TITLE })
+    const args = e.args.trim()
+    const text = await runCommand($, args)
+
+    if (surface === 'terminal') {
+      // In the terminal, a bare /notes hands the keyboard to the pane (Tab and
+      // the arrows walk it, Esc closes it); other commands open it unfocused.
+      // Sized to the cards: about five rows each, plus the header and the add box.
+      const count = (await read($, notes)).length
+      const isLook = /^(list|ls)?$/i.test(args)
+      await $.ui.open({
+        id: PANE,
+        title: TITLE,
+        rows: Math.min(40, 10 + count * 5),
+        columns: 56,
+        ...(isLook ? { focus: true, closeOnEscape: true } : {}),
+      })
+    } else {
+      await $.ui.open({ id: PANE, title: TITLE })
+    }
 
     return { text }
   })
@@ -472,28 +624,71 @@ export const register: Register = on => {
     if (e.command || e.isMeta) {
       return next(e)
     }
-    const numbers = referenced(e.text)
-    if (numbers.length === 0) {
-      return next(e)
-    }
 
     const shown = ordered(await read($, notes))
-    const lines = numbers.flatMap(n => {
+    const entries: { n: number; note: Note }[] = []
+    // A note sent with ▶ or /notes do arrives as "From my notes: <text>".
+    if (e.text.startsWith(SENT_PREFIX)) {
+      const text = e.text.slice(SENT_PREFIX.length)
+      const i = shown.findIndex(note => note.text === text && !note.isDone)
+      if (i >= 0) {
+        entries.push({ n: i + 1, note: shown[i]! })
+      }
+    }
+    for (const n of referenced(e.text)) {
       const note = shown[n - 1]
-
-      return note ? [`Note ${n}${note.isDone ? ' (ticked off)' : ''}: ${note.text}`] : []
-    })
-    if (lines.length === 0) {
+      if (note && !entries.some(one => one.note.id === note.id)) {
+        entries.push({ n, note })
+      }
+    }
+    if (entries.length === 0) {
       return next(e)
     }
 
-    const block = [
-      'The person keeps numbered sticky notes in a Notes pane. The notes this message names read:',
-      ...lines,
-      'Where they ask you to do a note, treat its text as their request.',
-    ].join('\n')
+    const block = notesContext(entries, await finishModeOf($))
 
     return next({ ...e, context: [...(e.context ?? []), block] })
+  })
+
+  // Claude says it finished a note: the person's setting decides the rest.
+  // Answered here, ahead of the permission check, since the setting is the
+  // person's own say over it.
+  on('tool.call', { tool: TOOL }, async ($, e) => {
+    const input = e as unknown as { id?: unknown; summary?: unknown }
+    const id = typeof input.id === 'string' ? input.id : ''
+    const note = (await read($, notes)).find(one => one.id === id)
+    if (!note) {
+      return { deny: `No note has the id "${id}". Use an id shown as [id: …] in the notes context.` }
+    }
+    if (note.isDone) {
+      return { result: `That note is already ticked off: ${note.text}` }
+    }
+
+    const mode = await finishModeOf($)
+    if (mode === 'manual') {
+      return {
+        result: `Not ticked off: the person ticks notes off themselves. Tell them you finished "${note.text}".`,
+      }
+    }
+    if (mode === 'ask') {
+      const summary = typeof input.summary === 'string' && input.summary ? `\n${input.summary}` : ''
+      const answer = await $.ui
+        .ask(`Claude says it finished this note: "${short(note.text)}"${summary}\nTick it off?`, {
+          options: [ASK_YES, ASK_NO],
+          header: 'Notes',
+        })
+        .catch(() => ASK_NO)
+      if (answer !== ASK_YES) {
+        return {
+          result: `The person left the note open: "${note.text}". Do not tick it off again unless they ask.`,
+        }
+      }
+    }
+
+    await setDone($, [note.id], true)
+    $.ui.toast(`Ticked off: ${short(note.text)}`)
+
+    return { result: `Ticked off the note: ${note.text}` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -503,6 +698,7 @@ export const register: Register = on => {
     const typed = await read($, draft)
     const editTyped = await read($, editDraft)
     const themeName = await read($, theme)
+    const finishMode = await finishModeOf($)
     const look = themeOf(themeName)
     const openNotes = list.filter(note => !note.isDone)
     const open = openNotes.length
@@ -548,6 +744,16 @@ export const register: Register = on => {
             value={themeName}
             options={THEME_NAMES.map(name => ({ value: name, label: THEMES[name]!.label }))}
             onSelect={value => setTheme($, value)}
+          />
+        </Box>
+
+        <Box flexDirection="row" justifyContent="flex-end">
+          <Select
+            key="finish"
+            label="When Claude finishes a note"
+            value={finishMode}
+            options={FINISH_MODES.map(mode => ({ value: mode, label: FINISH_LABELS[mode] }))}
+            onSelect={value => setFinish($, value)}
           />
         </Box>
 
@@ -653,6 +859,9 @@ export const register: Register = on => {
 
         {list.length > 0 && (
           <Text dimColor>✓ done · ✎ edit · 🎨 colour · ▶ send to Claude · ✕ delete</Text>
+        )}
+        {e.surface === 'terminal' && (
+          <Text dimColor>Tab or arrows move · Enter presses · Esc back to the prompt</Text>
         )}
       </Box>
     )

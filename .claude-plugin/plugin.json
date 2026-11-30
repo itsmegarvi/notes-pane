@@ -1,7 +1,7 @@
 {
   "name": "notes-pane",
-  "version": "0.2.0",
-  "description": "Sticky notes as coloured cards in a side pane: add, tick off, edit, colour and delete them from the pane or with /notes, switch themes, and hand any note to Claude as a prompt.",
+  "version": "0.3.0",
+  "description": "Sticky notes as coloured cards in a side pane, in the desktop app and the CLI: add, tick off, edit, colour and delete them from the pane or with /notes, switch themes, hand any note to Claude as a prompt, and choose whether Claude ticks a note off when it finishes it.",
   "author": { "name": "itsmegarvi", "url": "https://github.com/itsmegarvi" },
   "homepage": "https://github.com/itsmegarvi/notes-pane",
   "repository": "https://github.com/itsmegarvi/notes-pane",
