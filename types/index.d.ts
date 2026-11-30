@@ -3,6 +3,8 @@ export type Note = {
   text: string
   isDone: boolean
   createdAt: number
+  /** One of the card colours (yellow, pink, blue, green, purple, orange). */
+  color?: string
 }
 
 declare module 'claude-code' {
@@ -12,6 +14,7 @@ declare module 'claude-code' {
       editing: string | null
       draft: string
       editDraft: string
+      theme: string
     }
   }
 }

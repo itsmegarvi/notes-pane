@@ -1,9 +1,11 @@
 # notes-pane
 
-Sticky notes for Claude Code, kept in a side pane next to the chat. Add as many
-notes as you like, tick them off when they are done, edit or delete them right
-in the pane or with the `/notes` command, and hand any note to Claude as a
-prompt.
+Sticky notes for Claude Code, kept as coloured cards in a side pane next to
+the chat. Add as many notes as you like, tick them off when they are done,
+edit, recolour or delete them right in the pane or with the `/notes` command,
+pick a theme, and hand any note to Claude as a prompt.
+
+![The Notes pane in the Claude desktop app, Warm theme](docs/notes-pane.png)
 
 ## Install
 
@@ -28,13 +30,19 @@ the prompt box, then **Plugins**, **Add marketplace** with
 
 ## Use it
 
-Type `/notes` to open the **Notes** pane. In the pane:
+Type `/notes` to open the **Notes** pane. Each note is its own card, and new
+notes take turns through six colours. On each card:
 
-- type in **Add a note…** and press Enter to add a note
-- click ☐ to tick a note off (✓ unticks it); done notes move to the bottom, struck through
-- click a note's text to edit it, then Enter or **Save**
-- click ▶ to send the note to Claude as your prompt
-- click ✕ to delete a note; **Clear done** removes every ticked note
+| Button | What it does |
+| --- | --- |
+| ✓ | mark the note done (↺ reopens it); done cards turn grey and move to the bottom |
+| ✎ | edit the note in place, then Enter or **Save** |
+| 🎨 | switch the card to the next colour |
+| ▶ | send the note to Claude as your prompt |
+| ✕ | delete the note |
+
+Type in **Add a note…** and press Enter to add one; **Clear done** removes
+every ticked note; the **Theme** picker at the top changes the look.
 
 From the chat box:
 
@@ -43,8 +51,11 @@ From the chat box:
 | `/notes` | open the pane and list your notes |
 | `/notes buy milk` | add a note (same as `/notes add buy milk`) |
 | `/notes done 2` | tick off note 2 (several: `done 1 3`) |
-| `/notes undo 2` | untick note 2 |
+| `/notes undo 2` | reopen note 2 |
 | `/notes edit 2 new text` | change note 2 |
+| `/notes color 2 pink` | colour note 2: yellow, pink, blue, green, purple or orange |
+| `/notes theme` | show the current theme and list the others |
+| `/notes theme ember` | switch theme |
 | `/notes rm 2` | delete note 2 |
 | `/notes clear` | delete every ticked note |
 | `/notes do 2` | send note 2 to Claude as your prompt |
@@ -54,13 +65,27 @@ You can also just name a note in any message, for example "do note 2 now" or
 message. Numbers follow the pane's order (open notes first), so they shift when
 you tick one off.
 
+## Themes
+
+| Theme | Look |
+| --- | --- |
+| `warm` (default) | deep amber, wine, teal, moss, plum and terracotta cards with light text; made for dark mode |
+| `ember` | darker still, with brighter glowing borders |
+| `bold` | strong saturated colours with white text |
+| `neon` | near-black cards with neon borders and text |
+| `mono` | warm dark grey, no colour |
+| `sticky` | light pastel sticky notes, for light mode |
+
+A note keeps its colour name across themes; each theme paints the six colours
+its own way. Your theme is saved between sessions.
+
 ## Where your notes live
 
-Notes are saved on your own machine in Claude Code's plugin store and come
-back in every session until you delete them. The mod sends nothing anywhere
-by itself; Claude only sees a note when you run a `/notes` command or name a
-note in a message. The pane opens by itself at the start of a session in the
-desktop app or VS Code when you have open notes.
+Notes and your theme are saved on your own machine in Claude Code's plugin
+store and come back in every session until you delete them. The mod sends
+nothing anywhere by itself; Claude only sees a note when you run a `/notes`
+command or name a note in a message. The pane opens by itself at the start of
+a session in the desktop app or VS Code when you have open notes.
 
 ## License
 

@@ -82,7 +82,7 @@ test('the pane adds, ticks, edits and deletes, on every surface', async ($, on) 
     )
     const id = String(first?.key).slice('tick-'.length)
     await ui.press({ key: `tick-${id}` })
-    expect((await ui.find({ key: `tick-${id}` }))?.text).toBe('✓')
+    expect((await ui.find({ key: `tick-${id}` }))?.text).toBe('↺')
 
     await ui.press({ key: `edit-${id}` })
     await ui.input({ key: `edit-input-${id}`, text: 'water the plants' })
@@ -123,6 +123,41 @@ test('naming a note in a message lets Claude read it; ▶ and /notes do send one
   const send = (await ui.findAll({ type: 'Button' })).find(b => String(b.key).startsWith('send-'))
   await ui.press({ key: String(send?.key) })
   expect(sent.map(p => p.text)).toContain('From my notes: use my github, not the work id')
+  await ui.unmount()
+})
+
+test('themes and colours paint the cards, from the pane and by command', async ($, on) => {
+  const store = engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ ...TYPED, command: 'notes', args: 'first' })
+  await $.command.run({ ...TYPED, command: 'notes', args: 'second' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const cards = async () =>
+    (await ui.findAll({ type: 'Box' })).filter(box => String(box.key).startsWith('card-'))
+
+  const [first, second] = await cards()
+  // Warm is the default theme: deep yellow, then deep rose.
+  expect(first?.props.backgroundColor).toBe('#4A3A12')
+  expect(second?.props.backgroundColor).toBe('#4A1F2C')
+
+  const themed = await $.command.run({ ...TYPED, command: 'notes', args: 'theme neon' })
+  expect(themed.text).toBe('Theme set to neon.')
+  expect(store.get('theme')).toBe('neon')
+
+  await ui.select({ key: 'theme', value: 'bold' })
+  expect(store.get('theme')).toBe('bold')
+  expect((await cards())[0]?.props.backgroundColor).toBe('#F4B400')
+
+  const coloured = await $.command.run({ ...TYPED, command: 'notes', args: 'color 1 green' })
+  expect(coloured.text).toBe('Note 1 is now green.')
+
+  const id = String((await cards())[0]?.key).slice('card-'.length)
+  await ui.press({ key: `color-${id}` })
+  expect((await cards())[0]?.props.backgroundColor).toBe('#7B1FA2')
+
+  const bad = await $.command.run({ ...TYPED, command: 'notes', args: 'theme rainbow' })
+  expect(bad.text).toContain('No theme "rainbow"')
   await ui.unmount()
 })
 

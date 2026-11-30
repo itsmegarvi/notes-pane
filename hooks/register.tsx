@@ -6,26 +6,126 @@ import type { Note } from '../types'
 const PANE = 'notes'
 const TITLE = 'Notes'
 const STORE_KEY = 'notes'
+const THEME_KEY = 'theme'
 
-// Change the tag when a Note's fields change: it declines what an earlier
-// version stored, which outlives a reload.
+// Change the tag when a Note's fields change in a way old values can't meet:
+// it declines what an earlier version stored, which outlives a reload.
 const notes = atom({ plugin: 'notes-pane', key: 'notes' } as const, [], {
   shape: 'notes-1',
 })
 const editing = atom({ plugin: 'notes-pane', key: 'editing' } as const, null)
 const draft = atom({ plugin: 'notes-pane', key: 'draft' } as const, '')
 const editDraft = atom({ plugin: 'notes-pane', key: 'editDraft' } as const, '')
+const theme = atom({ plugin: 'notes-pane', key: 'theme' } as const, 'warm')
+
+// ---------------------------------------------------------------- colours
+
+const COLORS = ['yellow', 'pink', 'blue', 'green', 'purple', 'orange'] as const
+type ColorName = (typeof COLORS)[number]
+type Swatch = { bg: string; fg: string; border: string }
+type Theme = { label: string; swatches: Record<ColorName, Swatch>; done: Swatch }
+
+const isColor = (word: string): word is ColorName =>
+  (COLORS as readonly string[]).includes(word)
+
+// Each theme paints the same six colour names its own way, so a note keeps
+// its colour across themes.
+const THEMES: Record<string, Theme> = {
+  // Deep, warm tones with light text: easy on the eyes in dark mode.
+  warm: {
+    label: 'Warm',
+    swatches: {
+      yellow: { bg: '#4A3A12', fg: '#FFE7A3', border: '#B8892B' },
+      pink: { bg: '#4A1F2C', fg: '#FFC7D6', border: '#B4536F' },
+      blue: { bg: '#1E3340', fg: '#CDE6F2', border: '#4E8BA6' },
+      green: { bg: '#2F3B1E', fg: '#DCEBB8', border: '#7A9440' },
+      purple: { bg: '#3A2342', fg: '#EBCFF5', border: '#8E5BA3' },
+      orange: { bg: '#4D2716', fg: '#FFD2B3', border: '#C0673A' },
+    },
+    done: { bg: '#2A2522', fg: '#8C8079', border: '#4A403A' },
+  },
+  // Darker still, with a glowing warm edge.
+  ember: {
+    label: 'Ember',
+    swatches: {
+      yellow: { bg: '#3A2A05', fg: '#FFD166', border: '#FFB703' },
+      pink: { bg: '#3D0F1E', fg: '#FF8FAB', border: '#E05780' },
+      blue: { bg: '#0E2236', fg: '#8ECAE6', border: '#219EBC' },
+      green: { bg: '#1B2A12', fg: '#B5E48C', border: '#76C893' },
+      purple: { bg: '#2A1238', fg: '#D0A2F7', border: '#9D4EDD' },
+      orange: { bg: '#3A1606', fg: '#FFB38A', border: '#FB8500' },
+    },
+    done: { bg: '#1C1917', fg: '#78716C', border: '#3F3A36' },
+  },
+  sticky: {
+    label: 'Sticky (light)',
+    swatches: {
+      yellow: { bg: '#FFF3A3', fg: '#4A3F00', border: '#E6C700' },
+      pink: { bg: '#FFD1DC', fg: '#5A1A2B', border: '#F28AA6' },
+      blue: { bg: '#CFE8FF', fg: '#0F3557', border: '#6DB3F2' },
+      green: { bg: '#D2F4C9', fg: '#1E4A14', border: '#7CCB6A' },
+      purple: { bg: '#E4D7FF', fg: '#2F1C5C', border: '#A68AF0' },
+      orange: { bg: '#FFDDBF', fg: '#5A2E06', border: '#F5A25D' },
+    },
+    done: { bg: '#ECECEC', fg: '#8A8A8A', border: '#C8C8C8' },
+  },
+  bold: {
+    label: 'Bold',
+    swatches: {
+      yellow: { bg: '#F4B400', fg: '#2B2100', border: '#C99400' },
+      pink: { bg: '#E91E63', fg: '#FFFFFF', border: '#B0154A' },
+      blue: { bg: '#1E88E5', fg: '#FFFFFF', border: '#1565C0' },
+      green: { bg: '#2E7D32', fg: '#FFFFFF', border: '#1B5E20' },
+      purple: { bg: '#7B1FA2', fg: '#FFFFFF', border: '#4A148C' },
+      orange: { bg: '#EF6C00', fg: '#FFFFFF', border: '#BF5600' },
+    },
+    done: { bg: '#9E9E9E', fg: '#F5F5F5', border: '#757575' },
+  },
+  neon: {
+    label: 'Neon',
+    swatches: {
+      yellow: { bg: '#15151F', fg: '#FFE600', border: '#FFE600' },
+      pink: { bg: '#15151F', fg: '#FF2E97', border: '#FF2E97' },
+      blue: { bg: '#15151F', fg: '#00D1FF', border: '#00D1FF' },
+      green: { bg: '#15151F', fg: '#39FF14', border: '#39FF14' },
+      purple: { bg: '#15151F', fg: '#B76EFF', border: '#B76EFF' },
+      orange: { bg: '#15151F', fg: '#FF8A00', border: '#FF8A00' },
+    },
+    done: { bg: '#15151F', fg: '#6B6B80', border: '#3A3A4A' },
+  },
+  mono: {
+    label: 'Mono',
+    swatches: Object.fromEntries(
+      COLORS.map(name => [name, { bg: '#2B2724', fg: '#E8E0D8', border: '#5A514A' }]),
+    ) as Record<ColorName, Swatch>,
+    done: { bg: '#211E1C', fg: '#7A716A', border: '#3A3430' },
+  },
+}
+const THEME_NAMES = Object.keys(THEMES)
+
+const themeOf = (name: string): Theme => THEMES[name] ?? THEMES.warm!
+
+const swatchOf = (look: Theme, note: Note): Swatch =>
+  note.isDone ? look.done : look.swatches[isColor(note.color ?? '') ? (note.color as ColorName) : 'yellow']
+
+// The colour after `color`, so notes added one after another differ.
+const nextColor = (color?: string): ColorName =>
+  COLORS[(COLORS.indexOf(isColor(color ?? '') ? (color as ColorName) : 'orange') + 1) % COLORS.length]!
+
+// ---------------------------------------------------------------- help
 
 const HELP = [
   'Usage:',
-  '  /notes                 open the pane and list notes',
-  '  /notes <text>          add a note (same as /notes add <text>)',
-  '  /notes done <n> [n…]   tick notes off',
-  '  /notes undo <n> [n…]   mark notes not done',
-  '  /notes edit <n> <text> change a note',
-  '  /notes rm <n> [n…]     delete notes',
-  '  /notes clear           delete every done note',
-  '  /notes do <n>          send a note to Claude as your prompt',
+  '  /notes                   open the pane and list notes',
+  '  /notes <text>            add a note (same as /notes add <text>)',
+  '  /notes done <n> [n…]     tick notes off',
+  '  /notes undo <n> [n…]     mark notes not done',
+  '  /notes edit <n> <text>   change a note',
+  '  /notes rm <n> [n…]       delete notes',
+  '  /notes clear             delete every done note',
+  '  /notes do <n>            send a note to Claude as your prompt',
+  `  /notes color <n> <c>     colour a note: ${COLORS.join(', ')}`,
+  `  /notes theme [name]      show or change the theme: ${THEME_NAMES.join(', ')}`,
   '',
   'In any message, "note 3" (or "note #3", "notes 2 and 3") lets Claude read those notes.',
 ].join('\n')
@@ -69,10 +169,13 @@ function clean(value: unknown): Note[] {
         text: one.text,
         isDone: one.isDone === true,
         createdAt: typeof one.createdAt === 'number' ? one.createdAt : 0,
+        ...(typeof one.color === 'string' && isColor(one.color) ? { color: one.color } : {}),
       },
     ]
   })
 }
+
+// ---------------------------------------------------------------- changes
 
 // Every change goes through here: the session's state for the pane, the
 // store so the notes are there in the next session.
@@ -91,15 +194,13 @@ async function addNote($: EngineInterface, raw: string): Promise<Note | null> {
   }
 
   const createdAt = await $.clock.now()
-  const note: Note = {
-    id: `${createdAt}-${Math.random().toString(36).slice(2, 8)}`,
-    text,
-    isDone: false,
-    createdAt,
-  }
-  await change($, list => [...list, note])
+  const id = `${createdAt}-${Math.random().toString(36).slice(2, 8)}`
+  const after = await change($, list => [
+    ...list,
+    { id, text, isDone: false, createdAt, color: nextColor(list.at(-1)?.color) },
+  ])
 
-  return note
+  return after.find(note => note.id === id) ?? null
 }
 
 const setDone = ($: EngineInterface, ids: string[], isDone: boolean) =>
@@ -113,6 +214,22 @@ const toggle = ($: EngineInterface, id: string) =>
   change($, list =>
     list.map(note => (note.id === id ? { ...note, isDone: !note.isDone } : note)),
   )
+
+const setColor = ($: EngineInterface, id: string, color: ColorName) =>
+  change($, list => list.map(note => (note.id === id ? { ...note, color } : note)))
+
+const cycleColor = ($: EngineInterface, id: string) =>
+  change($, list =>
+    list.map(note => (note.id === id ? { ...note, color: nextColor(note.color) } : note)),
+  )
+
+async function setTheme($: EngineInterface, name: string) {
+  if (!THEMES[name]) {
+    return
+  }
+  await update($, theme, () => name)
+  await $.store.set(THEME_KEY, name)
+}
 
 async function clearDone($: EngineInterface): Promise<number> {
   const done = (await read($, notes)).filter(note => note.isDone)
@@ -149,6 +266,8 @@ function sendNote($: EngineInterface, note: Note) {
     .submit({ text: `From my notes: ${note.text}`, asUser: true })
     .catch(() => $.ui.toast('Could not send that note to Claude.'))
 }
+
+// ---------------------------------------------------------------- commands
 
 function listText(list: Note[]): string {
   const shown = ordered(list)
@@ -244,6 +363,33 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return `Sending note ${rest.split(/\s+/)[0]} to Claude: ${note.text}`
     }
 
+    case 'color':
+    case 'colour': {
+      const [num = '', word = ''] = rest.split(/\s+/)
+      const color = word.toLowerCase()
+      const note = pick(list, num).found[0]
+      if (!note || !isColor(color)) {
+        return `Usage: /notes color <n> <${COLORS.join('|')}>`
+      }
+      await setColor($, note.id, color)
+
+      return `Note ${num} is now ${color}.`
+    }
+
+    case 'theme': {
+      const name = rest.toLowerCase()
+      const current = await read($, theme)
+      if (!name) {
+        return `Theme: ${current}. Themes: ${THEME_NAMES.join(', ')}. Change it with /notes theme <name>.`
+      }
+      if (!THEMES[name]) {
+        return `No theme "${name}". Themes: ${THEME_NAMES.join(', ')}.`
+      }
+      await setTheme($, name)
+
+      return `Theme set to ${name}.`
+    }
+
     case 'edit': {
       const [num = '', ...words] = rest.split(/\s+/)
       const text = words.join(' ').trim()
@@ -271,18 +417,37 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   }
 }
 
+// ---------------------------------------------------------------- hooks
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'notes',
-      description: 'Sticky notes in a side pane: add, tick off, edit, delete',
-      argumentHint: '[<text> | do <n> | done <n> | undo <n> | edit <n> <text> | rm <n> | clear]',
+      description: 'Sticky notes in a side pane: add, tick off, edit, colour, send to Claude',
+      argumentHint: '[<text> | do <n> | done <n> | edit <n> <text> | color <n> <c> | theme <name> | rm <n>]',
     })
 
     // The session's state is empty in a new session: fill it from the store.
     // After a reload it is already there and stays as it is.
     const saved = clean(await $.store.get(STORE_KEY))
     await update($, notes, current => (current && current.length ? current : saved))
+    // Notes from before colours existed get rotating colours, once.
+    if ((await read($, notes)).some(note => !note.color)) {
+      await change($, list => {
+        let previous: string | undefined
+
+        return list.map(note => {
+          const color = note.color ?? nextColor(previous)
+          previous = color
+
+          return { ...note, color }
+        })
+      })
+    }
+    const savedTheme = await $.store.get(THEME_KEY)
+    if (typeof savedTheme === 'string' && THEMES[savedTheme]) {
+      await update($, theme, () => savedTheme)
+    }
 
     // Open the pane by itself only on a surface that docks it beside the
     // chat, and only when there is something still to do.
@@ -332,33 +497,60 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input } = $.ui.resolve(e)
+    const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
     const list = ordered(await read($, notes))
     const editingId = await read($, editing)
     const typed = await read($, draft)
     const editTyped = await read($, editDraft)
-    const open = list.filter(note => !note.isDone).length
+    const themeName = await read($, theme)
+    const look = themeOf(themeName)
+    const openNotes = list.filter(note => !note.isDone)
+    const open = openNotes.length
     const done = list.length - open
 
     // The small, minimized form: a glance at what is still open.
     if (e.props.placement === 'widget') {
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" gap={1}>
           <Text bold>
-            {open} open note{open === 1 ? '' : 's'}
+            📌 {open} open note{open === 1 ? '' : 's'}
           </Text>
-          {list
-            .filter(note => !note.isDone)
-            .slice(0, 3)
-            .map(note => (
-              <Text wrap="truncate-end">☐ {note.text}</Text>
-            ))}
+          {openNotes.slice(0, 3).map(note => {
+            const sw = swatchOf(look, note)
+
+            return (
+              <Box
+                key={`glance-${note.id}`}
+                borderStyle="round"
+                borderColor={sw.border}
+                backgroundColor={sw.bg}
+                paddingX={1}
+              >
+                <Text color={sw.fg} wrap="truncate-end">
+                  {note.text}
+                </Text>
+              </Box>
+            )
+          })}
         </Box>
       )
     }
 
     return (
       <Box flexDirection="column" gap={1}>
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" columnGap={1}>
+          <Text bold>
+            📌 {open} open · {done} done
+          </Text>
+          <Select
+            key="theme"
+            label="Theme"
+            value={themeName}
+            options={THEME_NAMES.map(name => ({ value: name, label: THEMES[name]!.label }))}
+            onSelect={value => setTheme($, value)}
+          />
+        </Box>
+
         <Input
           key="add"
           placeholder="Add a note…"
@@ -375,14 +567,23 @@ export const register: Register = on => {
           <Text dimColor>No notes yet. Type one above, or use /notes add.</Text>
         )}
 
-        <Box flexDirection="column">
-          {list.map((note, i) =>
-            note.id === editingId ? (
-              <Box key={`row-${note.id}`} flexDirection="column">
+        {list.map((note, i) => {
+          const sw = swatchOf(look, note)
+          const card = {
+            borderStyle: 'round',
+            borderColor: sw.border,
+            backgroundColor: sw.bg,
+            paddingX: 1,
+          } as const
+
+          if (note.id === editingId) {
+            return (
+              <Box key={`card-${note.id}`} flexDirection="column" gap={1} {...card}>
                 <Input
                   key={`edit-input-${note.id}`}
-                  label={`${i + 1}.`}
+                  label={`#${i + 1}`}
                   value={editTyped}
+                  rows={2}
                   autoFocus
                   submitLabel="save"
                   onInput={value => void update($, editDraft, () => value)}
@@ -402,55 +603,56 @@ export const register: Register = on => {
                   />
                 </Box>
               </Box>
-            ) : (
-              <Box key={`row-${note.id}`} flexDirection="row" columnGap={1}>
-                <Button
-                  key={`tick-${note.id}`}
-                  plain
-                  label={note.isDone ? '✓' : '☐'}
-                  onPress={() => toggle($, note.id)}
-                />
-                <Text dimColor>{i + 1}.</Text>
-                <Button key={`edit-${note.id}`} plain onPress={() => startEdit($, note)}>
-                  <Text strikethrough={note.isDone} dimColor={note.isDone}>
-                    {note.text}
-                  </Text>
-                </Button>
-                {!note.isDone && (
-                  <Button
-                    key={`send-${note.id}`}
-                    plain
-                    dimColor
-                    label="▶"
-                    onPress={() => sendNote($, note)}
-                  />
-                )}
-                <Button
-                  key={`del-${note.id}`}
-                  plain
-                  dimColor
-                  label="✕"
-                  onPress={() => removeNotes($, [note.id])}
-                />
+            )
+          }
+
+          return (
+            <Box
+              key={`card-${note.id}`}
+              flexDirection="column"
+              hover={{ borderColor: sw.fg }}
+              {...card}
+            >
+              <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+                <Text color={sw.fg} bold>
+                  #{i + 1}
+                  {note.isDone ? ' · done' : ''}
+                </Text>
+                <Box flexDirection="row" columnGap={1}>
+                  <Button key={`tick-${note.id}`} plain onPress={() => toggle($, note.id)}>
+                    <Text color={sw.fg}>{note.isDone ? '↺' : '✓'}</Text>
+                  </Button>
+                  <Button key={`edit-${note.id}`} plain onPress={() => startEdit($, note)}>
+                    <Text color={sw.fg}>✎</Text>
+                  </Button>
+                  <Button key={`color-${note.id}`} plain onPress={() => cycleColor($, note.id)}>
+                    <Text color={sw.fg}>🎨</Text>
+                  </Button>
+                  {!note.isDone && (
+                    <Button key={`send-${note.id}`} plain onPress={() => sendNote($, note)}>
+                      <Text color={sw.fg}>▶</Text>
+                    </Button>
+                  )}
+                  <Button key={`del-${note.id}`} plain onPress={() => removeNotes($, [note.id])}>
+                    <Text color={sw.fg}>✕</Text>
+                  </Button>
+                </Box>
               </Box>
-            ),
-          )}
-        </Box>
+              <Text color={sw.fg} strikethrough={note.isDone}>
+                {note.text}
+              </Text>
+            </Box>
+          )
+        })}
+
+        {done > 0 && (
+          <Box flexDirection="row" justifyContent="flex-end">
+            <Button key="clear-done" dimColor label="Clear done" onPress={() => clearDone($)} />
+          </Box>
+        )}
 
         {list.length > 0 && (
-          <Box flexDirection="row" columnGap={1}>
-            <Text dimColor>
-              {open} open · {done} done · click a note to edit · ▶ sends it to Claude
-            </Text>
-            {done > 0 && (
-              <Button
-                key="clear-done"
-                dimColor
-                label="Clear done"
-                onPress={() => clearDone($)}
-              />
-            )}
-          </Box>
+          <Text dimColor>✓ done · ✎ edit · 🎨 colour · ▶ send to Claude · ✕ delete</Text>
         )}
       </Box>
     )
