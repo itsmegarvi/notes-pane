@@ -117,6 +117,9 @@ test('the pane adds, ticks, edits and deletes, on every surface', async ($, on) 
     expect((await ui.find({ key: `tick-${id}` }))?.text).toBe('↺')
 
     await ui.press({ key: `edit-${id}` })
+    // One save: the field's own (Enter, or its "save" beside it); no second button.
+    expect(await ui.find({ key: `save-${id}` })).toBeUndefined()
+    expect(await ui.find({ key: `cancel-${id}` })).toBeDefined()
     await ui.input({ key: `edit-input-${id}`, text: 'water the plants' })
     expect(await ui.find({ type: 'Text', text: /water the plants/ })).toBeDefined()
 

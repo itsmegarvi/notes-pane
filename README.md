@@ -63,7 +63,7 @@ notes take turns through six colours. On each card:
 | Button | What it does |
 | --- | --- |
 | ✓ | mark the note done (↺ reopens it); done cards turn grey and move to the bottom |
-| ✎ | edit the note in place, then Enter or **Save** |
+| ✎ | edit the note in place, then press Enter (or **save** beside the field); **Cancel** leaves it as it was |
 | 🎨 | switch the card to the next colour |
 | ▶ | send the note to Claude as your prompt |
 | ✕ | delete the note |

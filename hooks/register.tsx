@@ -960,13 +960,8 @@ export const register: Register = on => {
                   onInput={value => void update($, editDraft, () => value)}
                   onSubmit={value => saveEdit($, note.id, value)}
                 />
-                <Box flexDirection="row" columnGap={1}>
-                  <Button
-                    key={`save-${note.id}`}
-                    variant="primary"
-                    label="Save"
-                    onPress={async () => saveEdit($, note.id, await read($, editDraft))}
-                  />
+                {/* The field draws its own "save" (its submitLabel) beside it. */}
+                <Box flexDirection="row">
                   <Button
                     key={`cancel-${note.id}`}
                     label="Cancel"
