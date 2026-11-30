@@ -163,6 +163,8 @@ const HELP = [
   '  /notes finish [mode]     what happens when Claude finishes a note: manual, ask, auto',
   '  /notes import            bring notes from before notes were per chat into this chat',
   '',
+  'A note can start with one of these words ("check the endpoint…"): the word is a command',
+  'only when what follows fits it, like "check 2". /notes add <text> always adds.',
   'Notes belong to this conversation; the theme and finish setting are shared by every chat.',
   'In any message, "note 3" (or "note #3", "notes 2 and 3") lets Claude read those notes.',
 ].join('\n')
@@ -444,13 +446,62 @@ function listText(list: Note[]): string {
   return [`Notes (${open} open, ${shown.length - open} done):`, ...lines].join('\n')
 }
 
+// "2 4", "2, 4", "#2 and #4" → ['2', '4'] (with any '#' still on).
+function numberWords(text: string): string[] {
+  return text.split(/[\s,&]+/).filter(word => word && word.toLowerCase() !== 'and')
+}
+
+const isNumberWord = (word: string) => /^#?\d+$/.test(word)
+
+// A note may start with a command word: "check the endpoint…", "clear the
+// cache…". The word is a command only when what follows fits that command;
+// anything else is a note to add. /notes add <text> always adds.
+function fitsCommand(verb: string, rest: string): boolean {
+  const words = rest.split(/\s+/).filter(Boolean)
+  switch (verb) {
+    case 'list':
+    case 'ls':
+    case 'help':
+    case 'import':
+    case 'clear':
+      return words.length === 0
+    case 'done':
+    case 'tick':
+    case 'check':
+    case 'undo':
+    case 'untick':
+    case 'reopen':
+    case 'rm':
+    case 'remove':
+    case 'delete':
+    case 'del':
+      return numberWords(rest).every(isNumberWord)
+    case 'do':
+    case 'run':
+    case 'ask':
+    case 'send':
+      return words.length <= 1 && words.every(isNumberWord)
+    case 'edit':
+      return words.length === 0 || isNumberWord(words[0] ?? '')
+    case 'color':
+    case 'colour':
+      return words.length === 0 || (words.length <= 2 && isNumberWord(words[0] ?? ''))
+    case 'theme':
+    case 'finish':
+    case 'mode':
+      return words.length <= 1
+    default:
+      return true
+  }
+}
+
 // Turns "2 4" into the notes shown at those numbers; names any that don't exist.
 function pick(list: Note[], args: string): { found: Note[]; bad: string[] } {
   const shown = ordered(list)
   const found: Note[] = []
   const bad: string[] = []
-  for (const word of args.split(/[\s,]+/).filter(Boolean)) {
-    const n = Number(word)
+  for (const word of numberWords(args)) {
+    const n = Number(word.replace(/^#/, ''))
     const note = Number.isInteger(n) ? shown[n - 1] : undefined
     if (note) {
       found.push(note)
@@ -466,6 +517,11 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   const verb = args.split(/\s+/)[0]?.toLowerCase() ?? ''
   const rest = args.slice(verb.length).trim()
   const list = await read($, notes)
+  if (!fitsCommand(verb, rest)) {
+    const note = await addNote($, args)
+
+    return note ? `Added: ${note.text}` : HELP
+  }
 
   switch (verb) {
     case '':

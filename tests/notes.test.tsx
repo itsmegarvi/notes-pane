@@ -351,3 +351,39 @@ test('notes saved in an earlier session come back', async ($, on) => {
   expect((await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('del-'))).toHaveLength(1)
   await ui.unmount()
 })
+
+test('a note may start with a command word; the word acts only when what follows fits it', async ($, on) => {
+  const { store } = engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const run = async (args: string) =>
+    (await $.command.run({ ...TYPED, command: 'notes', args })).text ?? ''
+
+  const texts = [
+    'check the endpoint for vendor billing estimates',
+    'clear the cache before deploy',
+    'remove dead code in the billing job',
+    'check 2 things before merging',
+    'edit the readme',
+    'do the release notes',
+    'ask Sam about invoices',
+    'import the vendor rates',
+    'theme ideas for the pane',
+    'list every endpoint',
+    'help the new joiner',
+    'color scheme for dark mode',
+    'finish the migration first',
+  ]
+  for (const text of texts) {
+    expect(await run(text)).toBe(`Added: ${text}`)
+  }
+  expect(store.get('notes:chat-A')).toHaveLength(texts.length)
+
+  // Followed by note numbers, the same words still act.
+  expect(await run('check 1 and #2')).toBe(
+    'Ticked off: check the endpoint for vendor billing estimates; clear the cache before deploy',
+  )
+  expect(await run('rm 1, 2')).toBe('Deleted: remove dead code in the billing job; check 2 things before merging')
+  expect(await run('theme ember')).toBe('Theme set to ember.')
+  expect(await run('clear')).toBe('Cleared 2 done note(s).')
+  expect(store.get('notes:chat-A')).toHaveLength(texts.length - 4)
+})

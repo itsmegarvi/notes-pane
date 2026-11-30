@@ -89,6 +89,10 @@ From the chat box:
 | `/notes finish ask` | what happens when Claude finishes a note: `manual`, `ask` or `auto` |
 | `/notes import` | bring notes saved before 0.4.0 into this chat |
 
+A note can start with one of these words. A command word acts only when what
+follows fits it: `/notes check 2` ticks off note 2, while
+`/notes check the endpoint` adds a note. `/notes add <text>` always adds.
+
 You can also just name a note in any message, for example "do note 2 now" or
 "notes 1 and 3": Claude is given the text of those notes alongside your
 message. Numbers follow the pane's order (open notes first), so they shift when
