@@ -322,6 +322,10 @@ test('notes from before 0.4.0 can be brought into a chat', async ($, on) => {
     { id: 'old', text: 'from the shared list', isDone: false, createdAt: 1 },
   ])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const listed = await $.command.run({ ...TYPED, command: 'notes', args: '' })
+  expect(listed.text).toContain('No notes in this chat yet')
+  expect(listed.text).toContain('1 note from before notes were per chat. /notes import brings it here.')
+
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /1 note from before notes were per chat/ })).toBeDefined()
 

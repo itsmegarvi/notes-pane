@@ -433,7 +433,7 @@ function sendNote($: EngineInterface, note: Note) {
 function listText(list: Note[]): string {
   const shown = ordered(list)
   if (shown.length === 0) {
-    return 'No notes yet. Add one with /notes <text>.'
+    return 'No notes in this chat yet. Add one with /notes <text>.'
   }
 
   const open = shown.filter(note => !note.isDone).length
@@ -470,8 +470,13 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   switch (verb) {
     case '':
     case 'list':
-    case 'ls':
-      return listText(list)
+    case 'ls': {
+      const waiting = await read($, legacyCount)
+      const hint = waiting
+        ? `\n\n${waiting} note${waiting === 1 ? '' : 's'} from before notes were per chat. /notes import brings ${waiting === 1 ? 'it' : 'them'} here.`
+        : ''
+      return listText(list) + hint
+    }
 
     case 'help':
       return HELP
