@@ -1,0 +1,11 @@
+{
+  "name": "itsmegarvi",
+  "owner": { "name": "itsmegarvi" },
+  "plugins": [
+    {
+      "name": "notes-pane",
+      "source": "./",
+      "description": "Sticky notes in a side pane, editable from the pane or with /notes, and sendable to Claude as prompts."
+    }
+  ]
+}
