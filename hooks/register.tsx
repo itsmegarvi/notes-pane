@@ -5,7 +5,12 @@ import type { Note } from '../types'
 
 const PANE = 'notes'
 const TITLE = 'Notes'
-const STORE_KEY = 'notes'
+// Each conversation keeps its own notes under `notes:<conversation id>`.
+// `notes` alone is where versions before 0.4.0 kept one list for every chat.
+const LEGACY_KEY = 'notes'
+const CHATS_KEY = 'chats'
+const MAX_CHATS = 200
+const chatKey = (id: string) => `notes:${id}`
 const THEME_KEY = 'theme'
 
 // Change the tag when a Note's fields change in a way old values can't meet:
@@ -18,6 +23,8 @@ const draft = atom({ plugin: 'notes-pane', key: 'draft' } as const, '')
 const editDraft = atom({ plugin: 'notes-pane', key: 'editDraft' } as const, '')
 const theme = atom({ plugin: 'notes-pane', key: 'theme' } as const, 'warm')
 const finish = atom({ plugin: 'notes-pane', key: 'finish' } as const, 'ask')
+const chatId = atom({ plugin: 'notes-pane', key: 'chatId' } as const, '')
+const legacyCount = atom({ plugin: 'notes-pane', key: 'legacyCount' } as const, 0)
 
 // ---------------------------------------------------------------- finishing
 
@@ -154,7 +161,9 @@ const HELP = [
   `  /notes color <n> <c>     colour a note: ${COLORS.join(', ')}`,
   `  /notes theme [name]      show or change the theme: ${THEME_NAMES.join(', ')}`,
   '  /notes finish [mode]     what happens when Claude finishes a note: manual, ask, auto',
+  '  /notes import            bring notes from before notes were per chat into this chat',
   '',
+  'Notes belong to this conversation; the theme and finish setting are shared by every chat.',
   'In any message, "note 3" (or "note #3", "notes 2 and 3") lets Claude read those notes.',
 ].join('\n')
 
@@ -244,15 +253,83 @@ function showStatus($: EngineInterface, list: Note[]) {
   }
 }
 
+// Notes from before colours existed get rotating colours.
+function withColors(list: Note[]): Note[] {
+  let previous: string | undefined
+
+  return list.map(note => {
+    const color = isColor(note.color ?? '') ? note.color : nextColor(previous)
+    previous = color
+
+    return { ...note, color }
+  })
+}
+
+// Keeps this conversation's notes in the store, and an index of when each
+// conversation last changed, so the oldest are let go past MAX_CHATS.
+async function saveChat($: EngineInterface, id: string, list: Note[]) {
+  const index = (await $.store.get(CHATS_KEY)) as Record<string, number> | undefined
+  const chats: Record<string, number> = index && typeof index === 'object' ? { ...index } : {}
+  if (list.length) {
+    await $.store.set(chatKey(id), list)
+    chats[id] = await $.clock.now()
+  } else {
+    await $.store.delete(chatKey(id))
+    delete chats[id]
+  }
+  const stale = Object.entries(chats)
+    .sort(([, a], [, b]) => b - a)
+    .slice(MAX_CHATS)
+  for (const [old] of stale) {
+    await $.store.delete(chatKey(old))
+    delete chats[old]
+  }
+  await $.store.set(CHATS_KEY, chats)
+}
+
+async function loadChat($: EngineInterface, id: string) {
+  const list = withColors(clean(await $.store.get(chatKey(id))))
+  await update($, notes, () => list)
+  await update($, chatId, () => id)
+  await update($, editing, () => null)
+  showStatus($, list)
+}
+
+// The conversation can change under a running process (/clear, switching to
+// another chat): every hook that acts checks first and loads that chat's notes.
+async function syncChat($: EngineInterface): Promise<string> {
+  const id = await $.session.id().catch(() => '')
+  if (id && id !== (await read($, chatId))) {
+    await loadChat($, id)
+  }
+
+  return id || (await read($, chatId))
+}
+
 // Every change goes through here: the session's state for the pane, the
-// store so the notes are there in the next session.
+// store so this conversation's notes are there when it is opened again.
 async function change($: EngineInterface, fn: (list: Note[]) => Note[]) {
+  const id = await syncChat($)
   let after: Note[] = []
   await update($, notes, list => (after = fn(list ?? [])))
-  await $.store.set(STORE_KEY, after)
+  if (id) {
+    await saveChat($, id, after)
+  }
   showStatus($, after)
 
   return after
+}
+
+// Brings the notes an earlier version kept for every chat into this one.
+async function importLegacy($: EngineInterface): Promise<number> {
+  const legacy = clean(await $.store.get(LEGACY_KEY))
+  if (legacy.length) {
+    await change($, list => withColors([...list, ...legacy.filter(old => !list.some(n => n.id === old.id))]))
+  }
+  await $.store.delete(LEGACY_KEY)
+  await update($, legacyCount, () => 0)
+
+  return legacy.length
 }
 
 async function addNote($: EngineInterface, raw: string): Promise<Note | null> {
@@ -474,6 +551,14 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       return `Theme set to ${name}.`
     }
 
+    case 'import': {
+      const count = await importLegacy($)
+
+      return count
+        ? `Brought ${count} note(s) from before notes were per chat into this chat.`
+        : 'There are no notes from before notes were per chat.'
+    }
+
     case 'finish':
     case 'mode': {
       const mode = rest.toLowerCase()
@@ -532,23 +617,11 @@ export const register: Register = on => {
         '[<text> | do <n> | done <n> | edit <n> <text> | color <n> <c> | theme <name> | finish <manual|ask|auto> | rm <n>]',
     })
 
-    // The session's state is empty in a new session: fill it from the store.
-    // After a reload it is already there and stays as it is.
-    const saved = clean(await $.store.get(STORE_KEY))
-    await update($, notes, current => (current && current.length ? current : saved))
-    // Notes from before colours existed get rotating colours, once.
-    if ((await read($, notes)).some(note => !note.color)) {
-      await change($, list => {
-        let previous: string | undefined
-
-        return list.map(note => {
-          const color = note.color ?? nextColor(previous)
-          previous = color
-
-          return { ...note, color }
-        })
-      })
-    }
+    // This conversation's notes: loaded for a new or resumed chat; after a
+    // reload of the mod they are already in the session's state.
+    await syncChat($)
+    const legacy = clean(await $.store.get(LEGACY_KEY))
+    await update($, legacyCount, () => legacy.length)
     const savedTheme = await $.store.get(THEME_KEY)
     if (typeof savedTheme === 'string' && THEMES[savedTheme]) {
       await update($, theme, () => savedTheme)
@@ -594,7 +667,26 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // /clear, or switching to another conversation, carries on under a new id
+  // with no session.start: load that chat's notes once the id has moved.
+  on('session.end', async ($, e, next) => {
+    const ended = await next(e)
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      for (const wait of [0, 250, 1000]) {
+        if (wait) {
+          await $.clock.sleep(wait)
+        }
+        if ((await syncChat($)) !== e.sessionId) {
+          break
+        }
+      }
+    }
+
+    return ended
+  })
+
   on('command.run', { command: 'notes' }, async ($, e) => {
+    await syncChat($)
     const args = e.args.trim()
     const text = await runCommand($, args)
 
@@ -625,6 +717,7 @@ export const register: Register = on => {
       return next(e)
     }
 
+    await syncChat($)
     const shown = ordered(await read($, notes))
     const entries: { n: number; note: Note }[] = []
     // A note sent with ▶ or /notes do arrives as "From my notes: <text>".
@@ -656,6 +749,7 @@ export const register: Register = on => {
   on('tool.call', { tool: TOOL }, async ($, e) => {
     const input = e as unknown as { id?: unknown; summary?: unknown }
     const id = typeof input.id === 'string' ? input.id : ''
+    await syncChat($)
     const note = (await read($, notes)).find(one => one.id === id)
     if (!note) {
       return { deny: `No note has the id "${id}". Use an id shown as [id: …] in the notes context.` }
@@ -699,6 +793,7 @@ export const register: Register = on => {
     const editTyped = await read($, editDraft)
     const themeName = await read($, theme)
     const finishMode = await finishModeOf($)
+    const waiting = await read($, legacyCount)
     const look = themeOf(themeName)
     const openNotes = list.filter(note => !note.isDone)
     const open = openNotes.length
@@ -770,7 +865,16 @@ export const register: Register = on => {
         />
 
         {list.length === 0 && (
-          <Text dimColor>No notes yet. Type one above, or use /notes add.</Text>
+          <Text dimColor>No notes in this chat yet. Type one above, or use /notes add.</Text>
+        )}
+
+        {waiting > 0 && (
+          <Box flexDirection="row" columnGap={1} alignItems="center" flexWrap="wrap">
+            <Text dimColor>
+              {waiting} note{waiting === 1 ? '' : 's'} from before notes were per chat.
+            </Text>
+            <Button key="import" dimColor label="Bring them here" onPress={() => importLegacy($)} />
+          </Box>
         )}
 
         {list.map((note, i) => {

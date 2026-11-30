@@ -3,7 +3,8 @@
 Sticky notes for Claude Code, kept as coloured cards in a side pane next to
 the chat. Add as many notes as you like, tick them off when they are done,
 edit, recolour or delete them right in the pane or with the `/notes` command,
-pick a theme, and hand any note to Claude as a prompt.
+pick a theme, and hand any note to Claude as a prompt. Each conversation keeps
+its own notes.
 
 ![The Notes pane in the Claude desktop app, Warm theme](docs/notes-pane.png)
 
@@ -86,11 +87,27 @@ From the chat box:
 | `/notes clear` | delete every ticked note |
 | `/notes do 2` | send note 2 to Claude as your prompt |
 | `/notes finish ask` | what happens when Claude finishes a note: `manual`, `ask` or `auto` |
+| `/notes import` | bring notes saved before 0.4.0 into this chat |
 
 You can also just name a note in any message, for example "do note 2 now" or
 "notes 1 and 3": Claude is given the text of those notes alongside your
 message. Numbers follow the pane's order (open notes first), so they shift when
 you tick one off.
+
+## Notes belong to each chat
+
+Notes you add in a conversation stay with that conversation. A new chat starts
+with an empty list, and resuming a conversation brings its notes back.
+`/clear` starts a new conversation, so it starts a new list too; switching
+chats in the same window switches the notes with it.
+
+Your theme and your **When Claude finishes a note** setting are shared by
+every chat.
+
+**Coming from 0.3.0 or earlier:** notes you saved before are kept aside, not
+shown in any chat. The pane shows how many there are with a **Bring them here**
+button; click it, or run `/notes import`, in the chat you want them in. They
+move into that chat once.
 
 ## When Claude finishes a note
 
@@ -137,11 +154,13 @@ its own way. Your theme is saved between sessions.
 
 ## Where your notes live
 
-Notes and your theme are saved on your own machine in Claude Code's plugin
-store and come back in every session until you delete them. The mod sends
+Notes and your settings are saved on your own machine in Claude Code's plugin
+store, each chat's notes under that chat's id, and come back whenever you
+return to that chat until you delete them. Notes are kept for the 200 chats
+you changed most recently; older chats' notes are removed. The mod sends
 nothing anywhere by itself; Claude only sees a note when you run a `/notes`
 command or name a note in a message. The pane opens by itself at the start of
-a session in the desktop app or VS Code when you have open notes.
+a session in the desktop app or VS Code when that chat has open notes.
 
 ## License
 

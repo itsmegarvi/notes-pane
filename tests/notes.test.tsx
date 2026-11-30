@@ -26,11 +26,24 @@ const SAID = { origin: { kind: 'composer' }, wait: false } as const
 
 // Each hook here stands for the engine beneath the mod.
 // Registered before the test's first call on `$`, which loads the plugins.
-function engine(on: Parameters<TestBody>[1], saved?: unknown) {
+// `saved` seeds this chat's notes; `legacy` the list versions before 0.4.0
+// shared by every chat. The chat id can be switched mid-test with useChat.
+function engine(on: Parameters<TestBody>[1], saved?: unknown, legacy?: unknown) {
   const store = new Map<string, unknown>()
   if (saved !== undefined) {
-    store.set('notes', saved)
+    store.set('notes:chat-A', saved)
   }
+  if (legacy !== undefined) {
+    store.set('notes', legacy)
+  }
+  let chat = 'chat-A'
+  on('session.id', () => ({ value: chat }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('store.delete', (_, e) => {
+    store.delete(e.key)
+
+    return { value: undefined }
+  })
   let now = 1_000
   on('clock.now', () => ({ value: now++ }))
   on('command.register', () => ({ value: { command: 'notes' } }))
@@ -55,7 +68,14 @@ function engine(on: Parameters<TestBody>[1], saved?: unknown) {
     return { value: undefined }
   })
 
-  return { store, opened, statuses }
+  return {
+    store,
+    opened,
+    statuses,
+    useChat: (id: string) => {
+      chat = id
+    },
+  }
 }
 
 test('commands add, tick off, edit and delete notes', async ($, on) => {
@@ -75,7 +95,7 @@ test('commands add, tick off, edit and delete notes', async ($, on) => {
   expect(after.text).toContain('1. ☐ buy oat milk')
   expect(after.text).not.toContain('printer')
 
-  const stored = store.get('notes') as { text: string }[]
+  const stored = store.get('notes:chat-A') as { text: string }[]
   expect(stored.map(note => note.text)).toEqual(['buy oat milk'])
 })
 
@@ -101,7 +121,7 @@ test('the pane adds, ticks, edits and deletes, on every surface', async ($, on) 
     expect(await ui.find({ type: 'Text', text: /water the plants/ })).toBeDefined()
 
     await ui.press({ key: `del-${id}` })
-    expect(await ui.find({ type: 'Text', text: /No notes yet/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /No notes in this chat yet/ })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -197,9 +217,9 @@ test('when Claude finishes a note: ask, auto and manual', async ($, on) => {
     await $.command.run({ ...TYPED, command: 'notes', args: text })
   }
   const idOf = (text: string) =>
-    (store.get('notes') as { id: string; text: string }[]).find(note => note.text === text)!.id
+    (store.get('notes:chat-A') as { id: string; text: string }[]).find(note => note.text === text)!.id
   const isDone = (text: string) =>
-    (store.get('notes') as { text: string; isDone: boolean }[]).find(note => note.text === text)!.isDone
+    (store.get('notes:chat-A') as { text: string; isDone: boolean }[]).find(note => note.text === text)!.isDone
   const tick = (text: string) =>
     $.tool.call({ tool: 'mcp__notes-pane__tick_off_note', id: idOf(text), summary: 'did it' })
 
@@ -267,6 +287,52 @@ test('the desktop app gets no terminal hints and no status line', async ($, on) 
   await $.command.run({ ...TYPED, command: 'notes', args: '' })
   expect(opened.at(-1)?.focus).toBeUndefined()
   expect(statuses).toHaveLength(0)
+})
+
+test('each conversation keeps its own notes', async ($, on) => {
+  const { store, useChat } = engine(on, [])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ ...TYPED, command: 'notes', args: 'only in A' })
+
+  // /clear: the process goes on under a new id, and no session.start fires.
+  useChat('chat-B')
+  await $.session.end({ reason: 'clear', sessionId: 'chat-A', resume: { id: 'chat-A' } } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /only in A/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /No notes in this chat yet/ })).toBeDefined()
+  await ui.unmount()
+  await $.command.run({ ...TYPED, command: 'notes', args: 'only in B' })
+
+  // Back in the first conversation: its notes, and only its notes.
+  useChat('chat-A')
+  const backInA = await $.command.run({ ...TYPED, command: 'notes', args: '' })
+  expect(backInA.text).toContain('only in A')
+  expect(backInA.text).not.toContain('only in B')
+  expect(store.get('notes:chat-B')).toHaveLength(1)
+  expect(Object.keys(store.get('chats') as object).sort()).toEqual(['chat-A', 'chat-B'])
+
+  // A chat whose last note goes lets its saved list go too.
+  await $.command.run({ ...TYPED, command: 'notes', args: 'rm 1' })
+  expect(store.has('notes:chat-A')).toBe(false)
+  expect(Object.keys(store.get('chats') as object)).toEqual(['chat-B'])
+})
+
+test('notes from before 0.4.0 can be brought into a chat', async ($, on) => {
+  const { store } = engine(on, undefined, [
+    { id: 'old', text: 'from the shared list', isDone: false, createdAt: 1 },
+  ])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /1 note from before notes were per chat/ })).toBeDefined()
+
+  await ui.press({ key: 'import' })
+  expect(store.has('notes')).toBe(false)
+  expect((store.get('notes:chat-A') as { text: string }[]).map(note => note.text)).toEqual([
+    'from the shared list',
+  ])
+  expect(await ui.find({ type: 'Text', text: /from the shared list/ })).toBeDefined()
+  expect(await ui.find({ key: 'import' })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('notes saved in an earlier session come back', async ($, on) => {

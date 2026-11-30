@@ -17,6 +17,10 @@ declare module 'claude-code' {
       theme: string
       /** What happens when Claude finishes a note: manual, ask or auto. */
       finish: string
+      /** The conversation the notes in `notes` belong to. */
+      chatId: string
+      /** Notes saved before notes were per conversation, waiting to be brought into one. */
+      legacyCount: number
     }
   }
 }
