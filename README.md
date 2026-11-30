@@ -28,6 +28,32 @@ In the Claude desktop app, where `/plugin` does not run: click **+** next to
 the prompt box, then **Plugins**, **Add marketplace** with
 `itsmegarvi/notes-pane`, then **Add plugin**.
 
+## Updating
+
+Marketplaces from outside Anthropic don't update by themselves, so a new
+release reaches you only when you update.
+
+**In a terminal session:** run `/plugin`, open **Marketplaces**, pick
+**itsmegarvi**, choose **Update marketplace**, then run `/reload-plugins`.
+
+**From a shell:**
+
+```
+claude plugin marketplace update itsmegarvi
+claude plugin update notes-pane@itsmegarvi
+```
+
+The new version loads in your next session, or at once after `/reload-plugins`.
+
+**Get updates automatically:** run `/plugin`, open **Marketplaces**, pick
+**itsmegarvi** and turn auto-update on. A few minutes into a session Claude
+Code then installs any new release and says
+`Plugin updated: notes-pane · Run /reload-plugins to apply`.
+
+**Hear about new releases:** on GitHub, click **Watch**, then **Custom**,
+then **Releases**. Each version is listed under
+[Releases](https://github.com/itsmegarvi/notes-pane/releases) with what changed.
+
 ## Use it
 
 Type `/notes` to open the **Notes** pane. Each note is its own card, and new
