@@ -69,7 +69,9 @@ notes take turns through six colours. On each card:
 | ✕ | delete the note |
 
 Type in **Add a note…** and press Enter to add one; **Clear done** removes
-every ticked note; the **Theme** picker at the top changes the look.
+every ticked note; the **Theme** picker at the top changes the look. In the
+desktop app and VS Code, the pane opens by itself when a session starts and
+that chat has open notes.
 
 From the chat box:
 
@@ -158,13 +160,41 @@ its own way. Your theme is saved between sessions.
 
 ## Where your notes live
 
-Notes and your settings are saved on your own machine in Claude Code's plugin
-store, each chat's notes under that chat's id, and come back whenever you
-return to that chat until you delete them. Notes are kept for the 200 chats
-you changed most recently; older chats' notes are removed. The mod sends
-nothing anywhere by itself; Claude only sees a note when you run a `/notes`
-command or name a note in a message. The pane opens by itself at the start of
-a session in the desktop app or VS Code when that chat has open notes.
+Your notes are saved in a file on your own machine, in Claude Code's plugin
+store:
+
+```
+~/.claude/plugins/store/notes-pane_itsmegarvi-c494599ef777.json
+```
+
+It's a small JSON file:
+
+| Key | What it holds |
+| --- | --- |
+| `notes:<conversation id>` | one chat's notes |
+| `chats` | when each chat's notes last changed, used for cleanup |
+| `theme`, `finish` | your theme and finish setting, shared by every chat |
+| `notes` | notes from before 0.4.0, until you bring them into a chat |
+
+**Closing the app loses nothing.** Every add, tick, edit or delete is written
+to the file at once. The copy in memory only draws the pane while a session
+runs, and it's read back from the file whenever you open or resume a chat.
+Your notes survive closing the app, quitting the CLI and restarting your
+computer.
+
+**How long notes are kept.** There's no time limit. A chat's notes are removed
+only when you delete its last note, or when that chat falls outside the 200
+chats whose notes changed most recently (the oldest go first).
+
+Good to know:
+
+- `/clear` starts a new conversation, so it starts an empty list. The earlier
+  chat's notes are kept and come back when you resume that chat.
+- Deleting a conversation in the app doesn't delete its notes from the file;
+  they stay until the 200-chat cleanup removes them.
+- Notes stay on this machine. They aren't synced to other computers, and the
+  mod sends nothing anywhere by itself. Claude only sees a note when you run a
+  `/notes` command or name a note in a message.
 
 ## License
 
